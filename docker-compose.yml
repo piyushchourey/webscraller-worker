@@ -1,0 +1,61 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: scraper_db
+    environment:
+      POSTGRES_DB: scraper_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Worker Service
+  worker:
+    build: .
+    container_name: scraper_worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Database
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: scraper_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres123
+      
+      # Scraper
+      SCRAPER_MAX_DEPTH: 3
+      SCRAPER_TIMEOUT: 30
+      SCRAPER_DELAY_BETWEEN_REQUESTS: 1.0
+      
+      # Embedding (change as needed)
+      EMBEDDING_PROVIDER: huggingface
+      EMBEDDING_MODEL: all-MiniLM-L6-v2
+      
+      # LLM (add your Gemini API key)
+      LLM_API_KEY: ${GEMINI_API_KEY}
+      LLM_MODEL: gemini-pro
+      
+      # Worker
+      WORKER_CHECK_INTERVAL: 300
+      WORKER_BATCH_SIZE: 10
+      
+      # Logging
+      LOG_LEVEL: INFO
+    volumes:
+      - ./logs:/app/logs
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
