@@ -1,6 +1,6 @@
 # Web Scraper Worker Service
 
-A production-ready Python worker service for recursive web scraping with embedding generation and LLM processing using Google Gemini.
+A production-ready Python worker service for recursive web scraping (crawler-only) with **optional vector-store creation** using `src/new_LLM_Server/createVector.py`.
 
 ## Features
 
@@ -15,23 +15,15 @@ A production-ready Python worker service for recursive web scraping with embeddi
 - Link discovery (internal/external)
 - Media detection (images, videos, documents)
 
-🤖 **Embeddings**
-- Multiple providers: OpenAI, HuggingFace
-- Configurable chunk size and overlap
-- Batch processing support
-
-🧠 **LLM Processing (Gemini)**
-- Automatic summarization
-- Key point extraction
-- Named entity recognition
-- Content categorization
-- Sentiment analysis
+📦 **Vector Store (Optional)**
+- Calls `createVector.py` functions directly (no HTTP endpoints)
+- Supports creating vector stores for **HTML text**, **PDF**, and **YouTube** sources (configurable)
 
 💾 **Database Integration**
 - PostgreSQL with SQLAlchemy
 - Status tracking (pending, processing, completed, failed)
 - Full content and metadata storage
-- Relationship mapping (parent URLs, embeddings, LLM results)
+- Relationship mapping (parent URLs, vector-store records)
 
 ⚙️ **Production-Ready**
 - Runs as a background service (checks every 5 minutes)
@@ -54,16 +46,8 @@ Python Worker Service (runs forever)
         |      - PDF scraper (separate class)
         |      - Video detection
         |
-        |   2. Embedding Generation (separate classes)
-        |      - OpenAI embeddings
-        |      - HuggingFace embeddings
-        |
-        |   3. LLM Processing (Gemini)
-        |      - Summarization
-        |      - Key points
-        |      - Entities
-        |      - Categories
-        |      - Sentiment
+        |   2. Optional external vector-store creation
+        |      - Uses `createVector.py` to create vector store (optional)
         |
         |-- Update status → completed / failed
 ```
@@ -91,16 +75,8 @@ webscraller-worker/
 │   │   ├── html_scraper.py   # HTML scraper
 │   │   ├── pdf_scraper.py    # PDF scraper
 │   │   └── crawler.py        # Recursive crawler
-│   ├── embeddings/
-│   │   ├── __init__.py
-│   │   ├── base.py           # Base embedding interface
-│   │   ├── openai_embedding.py
-│   │   ├── huggingface_embedding.py
-│   │   └── service.py        # Embedding service
-│   ├── llm/
-│   │   ├── __init__.py
-│   │   ├── gemini.py         # Gemini integration
-│   │   └── service.py        # LLM service
+│   ├── new_LLM_Server/
+│   │   └── createVector.py   # Vector store creation (optional)
 │   └── worker/
 │       ├── __init__.py
 │       ├── processor.py      # URL processing pipeline
@@ -166,15 +142,10 @@ DB_NAME=scraper_db
 DB_USER=postgres
 DB_PASSWORD=your_password
 
-# Embedding (choose provider)
-EMBEDDING_PROVIDER=openai
-EMBEDDING_API_KEY=your_openai_key
-# OR
-EMBEDDING_PROVIDER=huggingface
-EMBEDDING_MODEL=all-MiniLM-L6-v2
-
-# LLM (Gemini)
-LLM_API_KEY=your_gemini_api_key
+# Optional external vector-store integration (service hosting createVector.py)
+VECTOR_STORE_ENABLED=false
+VECTOR_STORE_CHUNK_SIZE=1000
+VECTOR_STORE_CHUNK_OVERLAP=100
 
 # Worker
 WORKER_CHECK_INTERVAL=300  # 5 minutes
@@ -238,17 +209,12 @@ All configuration is managed through environment variables (see `.env.example`):
 - `SCRAPER_DELAY_BETWEEN_REQUESTS`: Delay in seconds (default: 1.0)
 
 ### Embedding Settings
-- `EMBEDDING_PROVIDER`: openai or huggingface
-- `EMBEDDING_MODEL`: Model name
-- `EMBEDDING_API_KEY`: API key (for OpenAI)
-- `EMBEDDING_CHUNK_SIZE`: Text chunk size (default: 512)
-- `EMBEDDING_CHUNK_OVERLAP`: Overlap between chunks (default: 50)
+- `VECTOR_STORE_ENABLED`: Enable vector-store creation (default: false)
+- `VECTOR_STORE_CHUNK_SIZE`: Chunk size used when vectorizing text
+- `VECTOR_STORE_CHUNK_OVERLAP`: Chunk overlap used when vectorizing text
 
 ### LLM Settings
-- `LLM_API_KEY`: Gemini API key
-- `LLM_MODEL`: Model name (default: gemini-pro)
-- `LLM_TEMPERATURE`: Temperature (default: 0.7)
-- `LLM_MAX_TOKENS`: Max tokens (default: 2048)
+# LLM/embedding settings have been removed from this worker repo.
 
 ### Worker Settings
 - `WORKER_CHECK_INTERVAL`: Check interval in seconds (default: 300)
@@ -280,21 +246,13 @@ Stores scraped content and metadata
 - `images`, `videos`, `documents`: JSON arrays
 - `content_length`, `word_count`, `language`
 
-### embedding_records
-Stores text embeddings
+### vector_store_records
+Tracks optional vector-store creation (metadata only)
 
 - `url_status_id`: Foreign key
-- `chunk_index`, `chunk_text`
-- `embedding_vector`: JSON array
-- `embedding_model`, `embedding_provider`
-
-### llm_processing_results
-Stores LLM processing results
-
-- `url_status_id`: Foreign key
-- `model_name`, `prompt`, `response`
-- `summary`, `key_points`, `entities`, `categories`, `sentiment`
-- `tokens_used`, `processing_time_seconds`
+- `status`: created / failed / skipped
+- `external_store_id`, `name`, `description`, `path`
+- `source_url`, `source_type`, `error_message`
 
 ## Development
 
@@ -340,11 +298,9 @@ Configure via `LOG_LEVEL` environment variable.
 2. Implement `can_handle()`, `scrape()`, and `extract_links()` methods
 3. Add to `RecursiveCrawler.scrapers` list
 
-### Add a new embedding provider
+### Add new vector-store behavior
 
-1. Create a new embedding class inheriting from `BaseEmbedding`
-2. Implement `generate_embeddings()`, `model_name`, and `provider_name`
-3. Register in `EmbeddingFactory.create()`
+Update `src/new_LLM_Server/createVector.py` helpers and wire it in `src/worker/processor.py`.
 
 ## License
 

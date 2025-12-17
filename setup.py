@@ -9,7 +9,7 @@ setup(
     version="1.0.0",
     author="Your Name",
     author_email="your.email@example.com",
-    description="A production-ready web scraping worker service with embedding and LLM processing",
+    description="A production-ready web scraping worker service (crawler-only; optional external vector-store integration)",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/yourusername/webscraper-worker",
@@ -36,10 +36,8 @@ setup(
         "beautifulsoup4>=4.12.0",
         "urllib3>=2.0.0",
         "PyPDF2>=3.0.0",
-        "openai>=1.0.0",
-        "sentence-transformers>=2.2.0",
-        "google-generativeai>=0.3.0",
-        "numpy>=1.24.0",
+        "youtube-transcript-api>=0.6.0",
+        "pytube>=15.0.0",
     ],
     extras_require={
         "dev": [

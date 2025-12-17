@@ -15,20 +15,12 @@ urllib3>=2.0.0
 # PDF processing (optional)
 PyPDF2>=3.0.0
 
-# Embeddings
-openai>=1.0.0
-sentence-transformers>=2.2.0
-torch>=2.0.0
+# Video processing and transcription
+youtube-transcript-api>=0.6.0
+pytube>=15.0.0
 
-# LLM
-google-generativeai>=0.3.0  # Optional - for Gemini
-
-# LangChain for Llama
-langchain>=0.1.0
-langchain-community>=0.0.10
-
-# Utilities
-numpy>=1.24.0
+# External vector-store integration (createVector.py hosted elsewhere)
+# (kept on requests; no local embedding/LLM deps)
 
 # Development
 pytest>=7.4.0

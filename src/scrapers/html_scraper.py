@@ -199,6 +199,21 @@ class HTMLScraper(BaseScraper):
         
         base_domain = urlparse(base_url).netloc
         
+        # Social media domains to skip
+        social_media_domains = [
+            'instagram.com', 'www.instagram.com',
+            'linkedin.com', 'www.linkedin.com',
+            'facebook.com', 'www.facebook.com', 'fb.com',
+            'twitter.com', 'www.twitter.com', 'x.com',
+            'youtube.com', 'www.youtube.com', 'youtu.be',
+            'tiktok.com', 'www.tiktok.com',
+            'pinterest.com', 'www.pinterest.com',
+            'snapchat.com', 'www.snapchat.com',
+            'reddit.com', 'www.reddit.com',
+            'whatsapp.com', 'wa.me',
+            'telegram.org', 't.me',
+        ]
+        
         for link in soup.find_all('a', href=True):
             href = link['href'].strip()
             
@@ -212,8 +227,14 @@ class HTMLScraper(BaseScraper):
             # Remove fragment
             absolute_url = absolute_url.split('#')[0]
             
-            # Categorize as internal or external
+            # Get link domain
             link_domain = urlparse(absolute_url).netloc
+            
+            # Skip social media links
+            if any(social in link_domain for social in social_media_domains):
+                continue
+            
+            # Categorize as internal or external
             if link_domain == base_domain:
                 if absolute_url not in internal_links:
                     internal_links.append(absolute_url)

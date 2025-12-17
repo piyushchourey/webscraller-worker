@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from src.scrapers.base import BaseScraper, ScrapedData
 from src.scrapers.html_scraper import HTMLScraper
 from src.scrapers.pdf_scraper import PDFScraper
+from src.scrapers.video_scraper import VideoScraper
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +43,9 @@ class RecursiveCrawler:
         
         # Initialize scrapers
         self.scrapers: List[BaseScraper] = [
-            HTMLScraper(config),
+            VideoScraper(config),  # Check videos first (YouTube URLs)
             PDFScraper(config),
+            HTMLScraper(config),   # HTML as fallback for most URLs
         ]
         
         self.logger = logging.getLogger(self.__class__.__name__)

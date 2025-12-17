@@ -63,8 +63,7 @@ class URLStatusModel(Base):
     # Relationships
     parent = relationship("URLStatusModel", remote_side=[id], backref="children")
     scraped_content = relationship("ScrapedContent", back_populates="url_status", uselist=False)
-    embeddings = relationship("EmbeddingRecord", back_populates="url_status")
-    llm_results = relationship("LLMProcessingResult", back_populates="url_status")
+    vector_stores = relationship("VectorStoreRecord", back_populates="url_status")
     
     # Indexes
     __table_args__ = (
@@ -114,68 +113,35 @@ class ScrapedContent(Base):
         return f"<ScrapedContent(id={self.id}, url_status_id={self.url_status_id})>"
 
 
-class EmbeddingRecord(Base):
-    """Model for storing embeddings."""
-    
-    __tablename__ = "embedding_records"
-    
+class VectorStoreRecord(Base):
+    """Metadata about vector-store creation performed by an external service (createVector.py)."""
+
+    __tablename__ = "vector_store_records"
+
     id = Column(Integer, primary_key=True, index=True)
-    url_status_id = Column(Integer, ForeignKey('url_status.id'), nullable=False, index=True)
-    
-    # Embedding info
-    chunk_index = Column(Integer, nullable=False)
-    chunk_text = Column(Text, nullable=False)
-    embedding_vector = Column(JSON, nullable=False)  # Store as JSON array or use pgvector
-    
-    # Metadata
-    embedding_model = Column(String(128), nullable=False)
-    embedding_provider = Column(String(64), nullable=False)
-    chunk_size = Column(Integer, nullable=False)
-    
+    url_status_id = Column(Integer, ForeignKey("url_status.id"), nullable=False, index=True)
+
+    # External service response fields (kept generic on purpose)
+    external_store_id = Column(String(64), nullable=True, index=True)
+    name = Column(String(256), nullable=True)
+    description = Column(Text, nullable=True)
+    path = Column(String(512), nullable=True)
+    source_url = Column(String(2048), nullable=True)
+    source_type = Column(String(32), nullable=True)  # e.g. 'pdf', 'youtube', 'document'
+
+    # Status
+    status = Column(String(32), default="created", nullable=False, index=True)  # created/failed/skipped
+    error_message = Column(Text, nullable=True)
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    
+
     # Relationships
-    url_status = relationship("URLStatusModel", back_populates="embeddings")
-    
+    url_status = relationship("URLStatusModel", back_populates="vector_stores")
+
     __table_args__ = (
-        Index('ix_embedding_url_chunk', 'url_status_id', 'chunk_index'),
+        Index("ix_vector_store_url_status_created", "url_status_id", "created_at"),
     )
-    
-    def __repr__(self):
-        return f"<EmbeddingRecord(id={self.id}, url_status_id={self.url_status_id}, chunk={self.chunk_index})>"
 
-
-class LLMProcessingResult(Base):
-    """Model for storing LLM processing results."""
-    
-    __tablename__ = "llm_processing_results"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    url_status_id = Column(Integer, ForeignKey('url_status.id'), nullable=False, index=True)
-    
-    # LLM info
-    model_name = Column(String(128), nullable=False)
-    prompt = Column(Text, nullable=True)
-    response = Column(Text, nullable=False)
-    
-    # Processing metadata
-    tokens_used = Column(Integer, nullable=True)
-    processing_time_seconds = Column(Float, nullable=True)
-    temperature = Column(Float, nullable=True)
-    
-    # Extracted information
-    summary = Column(Text, nullable=True)
-    key_points = Column(JSON, nullable=True)
-    entities = Column(JSON, nullable=True)
-    categories = Column(JSON, nullable=True)
-    sentiment = Column(String(32), nullable=True)
-    
-    # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    
-    # Relationships
-    url_status = relationship("URLStatusModel", back_populates="llm_results")
-    
     def __repr__(self):
-        return f"<LLMProcessingResult(id={self.id}, url_status_id={self.url_status_id}, model={self.model_name})>"
+        return f"<VectorStoreRecord(id={self.id}, url_status_id={self.url_status_id}, status={self.status})>"

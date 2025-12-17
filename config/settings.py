@@ -51,31 +51,25 @@ class ScraperSettings(BaseSettings):
     max_concurrent_requests: int = Field(default=5, description="Max concurrent requests")
 
 
-class EmbeddingSettings(BaseSettings):
-    """Embedding configuration."""
-    
-    model_config = SettingsConfigDict(env_prefix='EMBEDDING_', case_sensitive=False, extra='ignore')
-    
-    provider: str = Field(default="openai", description="Embedding provider (openai, huggingface, etc.)")
-    model: str = Field(default="text-embedding-ada-002", description="Embedding model name")
-    api_key: Optional[str] = Field(default=None, description="API key for embedding service")
-    chunk_size: int = Field(default=512, description="Text chunk size for embedding")
-    chunk_overlap: int = Field(default=50, description="Overlap between chunks")
-    batch_size: int = Field(default=10, description="Batch size for embedding generation")
+class VectorStoreSettings(BaseSettings):
+    """Vector-store integration settings.
 
+    This worker can optionally create vector stores by calling local functions in
+    `src/new_LLM_Server/createVector.py` (no HTTP endpoints).
+    """
 
-class LLMSettings(BaseSettings):
-    """LLM configuration (supports Gemini and Llama)."""
-    
-    model_config = SettingsConfigDict(env_prefix='LLM_', case_sensitive=False, extra='ignore')
-    
-    provider: str = Field(default="llama", description="LLM provider (gemini or llama)")
-    api_key: str = Field(default="", description="API key (for Gemini)")
-    model: str = Field(default="llama2", description="Model name")
-    base_url: str = Field(default="http://localhost:11434", description="Base URL (for Llama/Ollama)")
-    temperature: float = Field(default=0.7, description="Temperature for generation")
-    max_tokens: int = Field(default=2048, description="Maximum tokens in response")
-    timeout: int = Field(default=60, description="Request timeout in seconds")
+    model_config = SettingsConfigDict(
+        env_prefix="VECTOR_STORE_",
+        case_sensitive=False,
+        extra="ignore",
+        env_file=".env",
+        env_file_encoding="utf-8",
+    )
+
+    enabled: bool = Field(default=False, description="Enable external vector-store creation calls")
+    required: bool = Field(default=False, description="Fail URL processing if vector-store creation fails")
+    chunk_size: int = Field(default=1000, description="Chunk size used when vectorizing text")
+    chunk_overlap: int = Field(default=100, description="Chunk overlap used when vectorizing text")
 
 
 class WorkerSettings(BaseSettings):
@@ -122,8 +116,7 @@ class Settings(BaseSettings):
     # Sub-settings
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     scraper: ScraperSettings = Field(default_factory=ScraperSettings)
-    embedding: EmbeddingSettings = Field(default_factory=EmbeddingSettings)
-    llm: LLMSettings = Field(default_factory=LLMSettings)
+    vector_store: VectorStoreSettings = Field(default_factory=VectorStoreSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
 

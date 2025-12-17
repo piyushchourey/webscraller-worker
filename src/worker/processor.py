@@ -1,20 +1,18 @@
 """URL processing pipeline."""
 import logging
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from sqlalchemy.orm import Session
 
-from src.database.models import URLStatusModel, URLStatus, ContentType, ScrapedContent, EmbeddingRecord, LLMProcessingResult
+from src.database.models import URLStatusModel, URLStatus, ContentType, ScrapedContent, VectorStoreRecord
 from src.scrapers.crawler import RecursiveCrawler
-from src.embeddings.service import EmbeddingService
-from src.llm.service import LLMService
 from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 
 class URLProcessor:
-    """Process URLs through scraping, embedding, and LLM pipeline."""
+    """Process URLs through scraping pipeline (optional external vector-store creation)."""
     
     def __init__(self):
         """Initialize URL processor."""
@@ -25,7 +23,7 @@ class URLProcessor:
         self._init_services()
     
     def _init_services(self):
-        """Initialize scraping, embedding, and LLM services."""
+        """Initialize scraping services (vector-store functions are imported lazily when used)."""
         try:
             # Scraper
             scraper_config = {
@@ -39,30 +37,6 @@ class URLProcessor:
             }
             self.crawler = RecursiveCrawler(scraper_config)
             
-            # DISABLED FOR TESTING - Embedding service
-            # embedding_config = {
-            #     'provider': self.settings.embedding.provider,
-            #     'model': self.settings.embedding.model,
-            #     'api_key': self.settings.embedding.api_key,
-            #     'chunk_size': self.settings.embedding.chunk_size,
-            #     'chunk_overlap': self.settings.embedding.chunk_overlap,
-            #     'batch_size': self.settings.embedding.batch_size,
-            # }
-            # self.embedding_service = EmbeddingService(embedding_config)
-            self.embedding_service = None
-            
-            # DISABLED FOR TESTING - LLM service
-            # llm_config = {
-            #     'provider': self.settings.llm.provider,
-            #     'api_key': self.settings.llm.api_key,
-            #     'model': self.settings.llm.model,
-            #     'base_url': self.settings.llm.base_url,
-            #     'temperature': self.settings.llm.temperature,
-            #     'max_tokens': self.settings.llm.max_tokens,
-            # }
-            # self.llm_service = LLMService(llm_config)
-            self.llm_service = None
-            
             self.logger.info("Services initialized successfully")
             
         except Exception as e:
@@ -71,7 +45,9 @@ class URLProcessor:
     
     def process_url(self, url_record: URLStatusModel, db: Session) -> bool:
         """
-        Process a single URL through the entire pipeline.
+        Process a single URL through the pipeline:
+        1) Scrape
+        2) Optional: call external vector-store service for supported content types (PDF/YouTube)
         
         Args:
             url_record: URL status record from database
@@ -93,24 +69,19 @@ class URLProcessor:
             
             # Step 1: Scrape (single URL, not recursive in this context)
             self.logger.info(f"Step 1: Scraping {url}")
-            scrape_result = self._scrape_url(url, url_record, db)
+            scraped_data = self._scrape_url(url, url_record, db)
             
-            if not scrape_result:
+            if not scraped_data:
                 raise Exception("Scraping failed")
             
-            # Step 2: Generate embeddings (DISABLED FOR TESTING)
-            # TODO: Enable after verifying scraping works correctly
-            self.logger.info(f"Step 2: Generating embeddings - SKIPPED (disabled for testing)")
-            # embedding_result = self._generate_embeddings(url_record, db)
+            # Step 2: External vector-store creation (optional)
+            self.logger.info("Step 2: Vector store creation (external) - optional")
+            vector_store_ok = self._maybe_create_vector_store(url_record, scraped_data, db)
             
-            # Step 3: LLM processing (DISABLED FOR TESTING)
-            # TODO: Enable after verifying scraping works correctly
-            self.logger.info(f"Step 3: LLM processing - SKIPPED (disabled for testing)")
-            # llm_result = self._process_with_llm(url_record, db)
-            
-            self.logger.info(f"[SUCCESS] Scraping completed successfully for {url}")
+            self.logger.info(f"[SUCCESS] Processing completed successfully for {url}")
             self.logger.info(f"  - Title: {url_record.scraped_content.title if hasattr(url_record, 'scraped_content') else 'N/A'}")
             self.logger.info(f"  - Content length: {len(url_record.scraped_content.cleaned_text or '') if hasattr(url_record, 'scraped_content') and url_record.scraped_content else 0} chars")
+            self.logger.info(f"  - Vector store: {vector_store_ok}")
             
             # Update status to completed
             end_time = datetime.utcnow()
@@ -142,14 +113,14 @@ class URLProcessor:
             
             return False
     
-    def _scrape_url(self, url: str, url_record: URLStatusModel, db: Session) -> bool:
-        """Scrape URL and store content."""
+    def _scrape_url(self, url: str, url_record: URLStatusModel, db: Session):
+        """Scrape URL and store content. Returns ScrapedData on success, else None."""
         try:
             # Use crawler with depth=0 for single URL
             results = self.crawler.crawl(url, max_depth=0)
             
             if not results or not results[0].scraped_data.success:
-                return False
+                return None
             
             scraped_data = results[0].scraped_data
             
@@ -185,100 +156,137 @@ class URLProcessor:
             db.add(scraped_content)
             db.commit()
             
-            return True
+            # Auto-add discovered internal links as separate URLs for processing
+            if scraped_data.internal_links:
+                self._add_discovered_links(scraped_data.internal_links, url_record, db)
+            
+            return scraped_data
             
         except Exception as e:
             self.logger.error(f"Scraping error: {e}")
             raise
-    
-    def _generate_embeddings(self, url_record: URLStatusModel, db: Session) -> bool:
-        """Generate embeddings for scraped content."""
+
+    def _maybe_create_vector_store(self, url_record: URLStatusModel, scraped_data, db: Session) -> bool:
+        """Optionally create vector store (direct call into createVector.py) and record metadata in DB."""
         try:
-            # Get scraped content
-            scraped_content = db.query(ScrapedContent).filter(
-                ScrapedContent.url_status_id == url_record.id
-            ).first()
-            
-            if not scraped_content or not scraped_content.cleaned_text:
-                self.logger.warning(f"No text content to embed for URL {url_record.id}")
+            if not self.settings.vector_store.enabled:
+                self._record_vector_store(db, url_record.id, status="skipped", source_url=url_record.url, source_type=None)
                 return False
-            
-            # Generate embeddings
-            embedding_results = self.embedding_service.generate_embeddings(
-                scraped_content.cleaned_text
-            )
-            
-            # Store embeddings
-            for result in embedding_results:
-                embedding_record = EmbeddingRecord(
-                    url_status_id=url_record.id,
-                    chunk_index=result.chunk_index,
-                    chunk_text=result.text_chunk,
-                    embedding_vector=result.embedding_vector,
-                    embedding_model=self.embedding_service.model_name,
-                    embedding_provider=self.embedding_service.provider_name,
-                    chunk_size=len(result.text_chunk),
+
+            # Import lazily to keep worker usable without optional AI deps
+            from src.new_LLM_Server import createVector as cv
+
+            # YouTube URLs: call youtube endpoint and let external service fetch transcript
+            url_lower = (url_record.url or "").lower()
+            if (url_record.content_type == ContentType.VIDEO) and ("youtube" in url_lower or "youtu.be" in url_lower):
+                resp = cv.create_vector_store_from_youtube_url(
+                    url_record.url,
+                    store_name=f"youtube:{url_record.id}",
+                    description=f"Vector store for {url_record.url}",
                 )
-                db.add(embedding_record)
-            
-            db.commit()
-            self.logger.info(f"Stored {len(embedding_results)} embeddings")
-            
-            return True
-            
+                self._record_vector_store(db, url_record.id, status="created", source_url=url_record.url, source_type="youtube", service_response=resp)
+                return True
+
+            # PDFs: use the raw bytes returned by the PDF scraper (if present)
+            if url_record.content_type == ContentType.PDF and getattr(scraped_data, "raw_content", None):
+                resp = cv.create_vector_store_from_file_bytes(
+                    scraped_data.raw_content,
+                    filename="document.pdf",
+                    store_name=f"pdf:{url_record.id}",
+                    description=f"Vector store for {url_record.url}",
+                )
+                self._record_vector_store(db, url_record.id, status="created", source_url=url_record.url, source_type="pdf", service_response=resp)
+                return True
+
+            # HTML/text pages: send cleaned scraped text directly
+            if url_record.content_type == ContentType.HTML and getattr(scraped_data, "text_content", None):
+                resp = cv.create_vector_store_from_text(
+                    scraped_data.text_content,
+                    store_name=f"url:{url_record.id}",
+                    description=f"Vector store for {url_record.url}",
+                    source_type="html",
+                    source=url_record.url,
+                    chunk_size=self.settings.vector_store.chunk_size,
+                    chunk_overlap=self.settings.vector_store.chunk_overlap,
+                )
+                self._record_vector_store(db, url_record.id, status="created", source_url=url_record.url, source_type="html", service_response=resp)
+                return True
+
+            # Otherwise: not supported by createVector flow
+            self._record_vector_store(db, url_record.id, status="skipped", source_url=url_record.url, source_type=str(url_record.content_type) if url_record.content_type else None)
+            return False
+
         except Exception as e:
-            self.logger.error(f"Embedding error: {e}")
-            raise
+            self.logger.error(f"Vector-store creation failed for {url_record.url}: {e}")
+            self._record_vector_store(db, url_record.id, status="failed", source_url=url_record.url, source_type=str(url_record.content_type) if url_record.content_type else None, error_message=str(e))
+            if self.settings.vector_store.required:
+                raise
+            return False
+
+    @staticmethod
+    def _record_vector_store(
+        db: Session,
+        url_status_id: int,
+        *,
+        status: str,
+        source_url: str,
+        source_type: Optional[str],
+        service_response: Optional[Dict[str, Any]] = None,
+        error_message: Optional[str] = None,
+    ) -> None:
+        rec = VectorStoreRecord(
+            url_status_id=url_status_id,
+            status=status,
+            source_url=source_url,
+            source_type=source_type,
+            error_message=error_message,
+            external_store_id=(service_response or {}).get("id"),
+            name=(service_response or {}).get("name"),
+            description=(service_response or {}).get("description"),
+            path=(service_response or {}).get("path"),
+        )
+        db.add(rec)
+        db.commit()
     
-    def _process_with_llm(self, url_record: URLStatusModel, db: Session) -> bool:
-        """Process content with LLM."""
-        try:
-            # Get scraped content
-            scraped_content = db.query(ScrapedContent).filter(
-                ScrapedContent.url_status_id == url_record.id
-            ).first()
-            
-            if not scraped_content or not scraped_content.cleaned_text:
-                self.logger.warning(f"No text content for LLM processing for URL {url_record.id}")
-                return False
-            
-            # Limit text length for LLM (Gemini has token limits)
-            text = scraped_content.cleaned_text
-            max_chars = 10000  # Adjust based on model limits
-            if len(text) > max_chars:
-                text = text[:max_chars]
-                self.logger.info(f"Truncated text to {max_chars} characters for LLM")
-            
-            # Process with LLM
-            llm_start = datetime.utcnow()
-            results = self.llm_service.process_content(text, scraped_content.title)
-            llm_end = datetime.utcnow()
-            
-            processing_time = (llm_end - llm_start).total_seconds()
-            
-            # Store results
-            llm_result = LLMProcessingResult(
-                url_status_id=url_record.id,
-                model_name=self.settings.llm.model,
-                response=str(results),
-                summary=results.get('summary'),
-                key_points=results.get('key_points'),
-                entities=results.get('entities'),
-                categories=results.get('categories'),
-                sentiment=results.get('sentiment'),
-                processing_time_seconds=processing_time,
-                temperature=self.settings.llm.temperature,
-            )
-            
-            db.add(llm_result)
+    def _add_discovered_links(self, internal_links: List[str], parent_url_record: URLStatusModel, db: Session) -> None:
+        """
+        Add discovered internal links to the database as separate URLs to process.
+        
+        Args:
+            internal_links: List of discovered internal link URLs
+            parent_url_record: The parent URL record that discovered these links
+            db: Database session
+        """
+        from src.database.utils import add_url
+        
+        added_count = 0
+        skipped_count = 0
+        
+        for link in internal_links:
+            try:
+                # Check if URL already exists
+                existing = db.query(URLStatusModel).filter(URLStatusModel.url == link).first()
+                if existing:
+                    skipped_count += 1
+                    continue
+                
+                # Add new URL with parent relationship
+                new_url = URLStatusModel(
+                    url=link,
+                    status=URLStatus.PENDING,
+                    parent_url_id=parent_url_record.id,
+                    depth=parent_url_record.depth + 1,
+                )
+                db.add(new_url)
+                added_count += 1
+                
+            except Exception as e:
+                self.logger.warning(f"Failed to add discovered link {link}: {e}")
+                continue
+        
+        if added_count > 0:
             db.commit()
-            
-            self.logger.info(f"LLM processing completed in {processing_time:.2f}s")
-            return True
-            
-        except Exception as e:
-            self.logger.error(f"LLM processing error: {e}")
-            raise
+            self.logger.info(f"Added {added_count} discovered internal links to queue (skipped {skipped_count} existing)")
 
 
 # Export
